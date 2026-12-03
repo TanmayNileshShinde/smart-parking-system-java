@@ -1,16 +1,133 @@
 package com.parking;
 
 import java.awt.*;
+import java.net.URL;
+import java.sql.*;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
 import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+import javax.swing.text.*;
 
 public class SmartParkingUI extends javax.swing.JFrame {
 
-    private final JButton[][] gridButtons = new JButton[3][5];
+    interface Billable {
+        double calculateFee(int hours);
+        String generateReceipt(int hours, double fee);
+    }
+
+    static abstract class Vehicle implements Billable {
+        public static final String LOT_NAME = "SAKEC Smart Parking";
+        protected String plateNumber;
+        protected String ownerName;
+        private final String vehicleType;
+
+        public Vehicle(String plateNumber, String ownerName, String vehicleType) {
+            this.plateNumber = formatPlate(plateNumber);
+            this.ownerName = ownerName.trim();
+            this.vehicleType = vehicleType;
+        }
+
+        public String getVehicleType() { return vehicleType; }
+
+        public static String formatPlate(String raw) {
+            if (raw == null) return "";
+            String clean = raw.replaceAll("[^A-Za-z0-9]", "").toUpperCase();
+            if (clean.length() > 10) clean = clean.substring(0, 10);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < clean.length(); i++) {
+                char c = clean.charAt(i);
+                if (i == 2 || i == 4) sb.append('-');
+                else if (i >= 5 && Character.isDigit(c) && Character.isLetter(clean.charAt(i - 1))) sb.append('-');
+                sb.append(c);
+            }
+            return sb.toString();
+        }
+
+        public double calculateFee(int hours, boolean hasPass) {
+            double fee = calculateFee(hours);
+            return hasPass ? fee * 0.5 : fee;
+        }
+
+        @Override
+        public String generateReceipt(int hours, double fee) {
+            StringBuffer sb = new StringBuffer();
+            sb.append("======= ").append(LOT_NAME).append(" =======\n");
+            sb.append("Vehicle Type : ").append(vehicleType).append("\n");
+            sb.append("Plate Number : ").append(plateNumber).append("\n");
+            sb.append("Owner Name   : ").append(ownerName).append("\n");
+            sb.append("Hours Parked : ").append(hours).append("\n");
+            sb.append("Total Fee    : Rs. ").append(String.format("%.2f", fee)).append("\n");
+            sb.append("==========================================");
+            return sb.toString();
+        }
+    }
+
+    static class Car extends Vehicle {
+        private final double rate = 40.0;
+        public Car(String plate, String owner) { super(plate, owner, "Car"); }
+        @Override public double calculateFee(int hours) { return Math.max(1, hours) * rate; }
+    }
+
+    static class Bike extends Vehicle {
+        private final double rate = 20.0;
+        public Bike(String plate, String owner) { super(plate, owner, "Bike"); }
+        @Override public double calculateFee(int hours) { return Math.max(1, hours) * rate; }
+    }
+
+    static class ParkingException extends Exception {
+        public ParkingException(String msg) { super(msg); }
+    }
+
+    private static final int FLOORS = 3;
+    private static final int SLOTS = 5;
+
+    private final int[] floorFree = { SLOTS, SLOTS, SLOTS };
+    private final double[] baseRates = { 20.0, 40.0 };
+    private final String[][] slotGrid = new String[FLOORS][SLOTS];
+    private final String[][] slotTypes = new String[FLOORS][SLOTS];
+
+    private final ArrayList<String> activeList = new ArrayList<>();
+    private final LinkedList<String> activityLog = new LinkedList<>();
+    private final Vector<String> passHolders = new Vector<>();
+    private final Set<String> parkedPlates = new HashSet<>();
+    private final Map<String, Integer> plateToId = new HashMap<>();
+    private final Stack<Integer> undoStack = new Stack<>();
+    private final Queue<String> waitingQueue = new LinkedList<>();
+
+    private static final Color FREE_BG = new Color(220, 252, 231);
+    private static final Color FREE_FG = new Color(22, 101, 52);
+    private static final Color USED_BG = new Color(254, 226, 226);
+    private static final Color USED_FG = new Color(153, 27, 27);
+
+    private static final String DB_URL = "jdbc:mysql://localhost:3306/smart_parking?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true";
+    private static final String DB_USER = "root";
+    private static final String DB_PASS = "root";
+
+    private final JButton[][] gridButtons = new JButton[FLOORS][SLOTS];
+    private ImageIcon carIcon;
+    private ImageIcon bikeIcon;
 
     public SmartParkingUI() {
         initComponents();
         setLocationRelativeTo(null);
+        passHolders.add("MH-01-VIP-0001");
+        passHolders.add("MH-02-PASS-2026");
+
+        carIcon = loadIcon("/images/car.png", 58, 36);
+        bikeIcon = loadIcon("/images/bike.png", 44, 38);
         mapGridButtons();
+        setupPlateAutoFormat();
+        initDatabase();
+        loadFromDatabase(null);
+        startThreads();
+    }
+
+    private ImageIcon loadIcon(String path, int w, int h) {
+        URL url = getClass().getResource(path);
+        if (url == null) return null;
+        return new ImageIcon(new ImageIcon(url).getImage().getScaledInstance(w, h, Image.SCALE_SMOOTH));
     }
 
     private void mapGridButtons() {
@@ -19,18 +136,334 @@ public class SmartParkingUI extends javax.swing.JFrame {
             {slotBtn21, slotBtn22, slotBtn23, slotBtn24, slotBtn25},
             {slotBtn31, slotBtn32, slotBtn33, slotBtn34, slotBtn35}
         };
-        for (int f = 0; f < 3; f++) {
-            for (int s = 0; s < 5; s++) {
+        for (int f = 0; f < FLOORS; f++) {
+            for (int s = 0; s < SLOTS; s++) {
                 gridButtons[f][s] = mapped[f][s];
                 gridButtons[f][s].setFocusPainted(false);
                 gridButtons[f][s].setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                gridButtons[f][s].setHorizontalTextPosition(SwingConstants.CENTER);
+                gridButtons[f][s].setVerticalTextPosition(SwingConstants.BOTTOM);
             }
         }
+    }
+
+    private void setupPlateAutoFormat() {
+        ((AbstractDocument) plateField.getDocument()).setDocumentFilter(new DocumentFilter() {
+            private void apply(FilterBypass fb, int off, int len, String txt, AttributeSet attr)
+                    throws BadLocationException {
+                String cur = fb.getDocument().getText(0, fb.getDocument().getLength());
+                String next = cur.substring(0, off) + (txt == null ? "" : txt) + cur.substring(off + len);
+                fb.replace(0, fb.getDocument().getLength(), Vehicle.formatPlate(next), attr);
+            }
+            @Override public void insertString(FilterBypass fb, int o, String s, AttributeSet a) throws BadLocationException { apply(fb, o, 0, s, a); }
+            @Override public void replace(FilterBypass fb, int o, int l, String s, AttributeSet a) throws BadLocationException { apply(fb, o, l, s, a); }
+            @Override public void remove(FilterBypass fb, int o, int l) throws BadLocationException { apply(fb, o, l, "", null); }
+        });
     }
 
     private void selectSlot(int floorNo, int slotNo) {
         floorBox.setSelectedItem(String.valueOf(floorNo));
         slotBox.setSelectedItem(String.valueOf(slotNo));
+    }
+
+    private Connection getConnection() throws SQLException {
+        return DriverManager.getConnection(DB_URL, DB_USER, DB_PASS);
+    }
+
+    private void initDatabase() {
+        String sql = "CREATE TABLE IF NOT EXISTS parking_ticket ("
+                + "id BIGINT AUTO_INCREMENT PRIMARY KEY, "
+                + "plate_number VARCHAR(255), owner_name VARCHAR(255), vehicle_type VARCHAR(255), "
+                + "floor_no INT NOT NULL, slot_no INT NOT NULL, "
+                + "hours INT NOT NULL, fee DOUBLE NOT NULL, status VARCHAR(255))";
+        try (Connection c = getConnection(); Statement st = c.createStatement()) {
+            st.execute(sql);
+            addLog("Connected to MySQL smart_parking.");
+        } catch (SQLException e) {
+            addLog("MySQL Error: " + e.getMessage());
+        }
+    }
+
+    private void loadFromDatabase(String search) {
+        for (int f = 0; f < FLOORS; f++) {
+            floorFree[f] = SLOTS;
+            for (int s = 0; s < SLOTS; s++) {
+                slotGrid[f][s] = null;
+                slotTypes[f][s] = null;
+            }
+        }
+        activeList.clear();
+        parkedPlates.clear();
+        plateToId.clear();
+
+        DefaultTableModel model = (DefaultTableModel) ticketTable.getModel();
+        model.setRowCount(0);
+
+        boolean hasSearch = search != null && !search.trim().isEmpty();
+        String sql = hasSearch
+                ? "SELECT * FROM parking_ticket WHERE LOWER(plate_number) LIKE ? ORDER BY id DESC"
+                : "SELECT * FROM parking_ticket ORDER BY id DESC";
+
+        try (Connection c = getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+            if (hasSearch) ps.setString(1, "%" + search.trim().toLowerCase() + "%");
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    int id = rs.getInt("id");
+                    String plate = rs.getString("plate_number");
+                    String owner = rs.getString("owner_name");
+                    String type = rs.getString("vehicle_type");
+                    int fl = rs.getInt("floor_no");
+                    int sl = rs.getInt("slot_no");
+                    int hrs = rs.getInt("hours");
+                    double fee = rs.getDouble("fee");
+                    String status = rs.getString("status");
+
+                    model.addRow(new Object[]{id, plate, owner, type, fl, sl, hrs, String.format("%.2f", fee), status});
+
+                    if ("PARKED".equalsIgnoreCase(status) && fl >= 1 && fl <= FLOORS && sl >= 1 && sl <= SLOTS) {
+                        slotGrid[fl - 1][sl - 1] = plate;
+                        slotTypes[fl - 1][sl - 1] = type;
+                        floorFree[fl - 1]--;
+                        activeList.add(plate);
+                        parkedPlates.add(plate);
+                        plateToId.put(plate, id);
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            addLog("DB Error: " + e.getMessage());
+        }
+        refreshGridButtons();
+    }
+
+    private void refreshGridButtons() {
+        for (int f = 0; f < FLOORS; f++) {
+            for (int s = 0; s < SLOTS; s++) {
+                JButton btn = gridButtons[f][s];
+                String plate = slotGrid[f][s];
+                if (plate == null) {
+                    btn.setIcon(null);
+                    btn.setText("F" + (f + 1) + "-S" + (s + 1) + " (FREE)");
+                    btn.setBackground(FREE_BG);
+                    btn.setForeground(FREE_FG);
+                } else {
+                    btn.setIcon("Bike".equalsIgnoreCase(slotTypes[f][s]) ? bikeIcon : carIcon);
+                    btn.setText("<html><center>F" + (f + 1) + "-S" + (s + 1) + "<br>" + plate + "</center></html>");
+                    btn.setBackground(USED_BG);
+                    btn.setForeground(USED_FG);
+                }
+            }
+        }
+    }
+
+    private Vehicle createVehicle(String plate, String owner, String type) {
+        return "Bike".equalsIgnoreCase(type) ? new Bike(plate, owner) : new Car(plate, owner);
+    }
+
+    private void insertTicket(String plate, String owner, String type, int fl, int sl) throws SQLException {
+        String sql = "INSERT INTO parking_ticket (plate_number, owner_name, vehicle_type, floor_no, slot_no, hours, fee, status) VALUES (?, ?, ?, ?, ?, 1, 0, 'PARKED')";
+        try (Connection c = getConnection(); PreparedStatement ps = c.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+            ps.setString(1, plate);
+            ps.setString(2, owner);
+            ps.setString(3, type);
+            ps.setInt(4, fl);
+            ps.setInt(5, sl);
+            ps.executeUpdate();
+            try (ResultSet keys = ps.getGeneratedKeys()) {
+                if (keys.next()) undoStack.push(keys.getInt(1));
+            }
+        }
+    }
+
+    private void parkVehicle() {
+        try {
+            String plate = Vehicle.formatPlate(plateField.getText());
+            String owner = ownerField.getText().trim();
+            String type = String.valueOf(typeBox.getSelectedItem());
+
+            if (plate.length() < 4) throw new ParkingException("Enter valid Plate Number (min 4 chars).");
+            if (owner.isEmpty()) throw new ParkingException("Owner Name cannot be empty.");
+            if (parkedPlates.contains(plate)) throw new ParkingException("Vehicle " + plate + " is already parked!");
+
+            int chosenF = -1, chosenS = -1;
+            String fSel = String.valueOf(floorBox.getSelectedItem());
+            String sSel = String.valueOf(slotBox.getSelectedItem());
+
+            if (!"Auto".equals(fSel) && !"Auto".equals(sSel)) {
+                int f = Integer.parseInt(fSel) - 1;
+                int s = Integer.parseInt(sSel) - 1;
+                if (slotGrid[f][s] != null) throw new ParkingException("Slot F" + (f + 1) + "-S" + (s + 1) + " is occupied!");
+                chosenF = f; chosenS = s;
+            } else {
+                outer:
+                for (int f = 0; f < FLOORS; f++) {
+                    for (int s = 0; s < SLOTS; s++) {
+                        if (slotGrid[f][s] == null) { chosenF = f; chosenS = s; break outer; }
+                    }
+                }
+            }
+
+            if (chosenF == -1) {
+                waitingQueue.offer(plate + "|" + owner + "|" + type);
+                addLog("Lot FULL! Queued " + plate);
+                throw new ParkingException("All 15 slots are FULL! Added " + plate + " to Waiting Queue.");
+            }
+
+            Vehicle v = createVehicle(plate, owner, type);
+            insertTicket(v.plateNumber, v.ownerName, v.getVehicleType(), chosenF + 1, chosenS + 1);
+            addLog("PARKED " + v.plateNumber + " (" + type + ") at F" + (chosenF + 1) + "-S" + (chosenS + 1));
+
+            plateField.setText("");
+            ownerField.setText("");
+            floorBox.setSelectedIndex(0);
+            slotBox.setSelectedIndex(0);
+            loadFromDatabase(searchField.getText());
+            JOptionPane.showMessageDialog(this, "Parked " + type + " at F" + (chosenF + 1) + "-S" + (chosenS + 1));
+        } catch (ParkingException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Alert", JOptionPane.WARNING_MESSAGE);
+        } catch (SQLException ex) {
+            JOptionPane.showMessageDialog(this, "MySQL Error: " + ex.getMessage());
+        }
+    }
+
+    private void undoLast() {
+        try {
+            while (!undoStack.isEmpty()) {
+                int id = undoStack.pop();
+                try (Connection c = getConnection();
+                     PreparedStatement ps = c.prepareStatement("DELETE FROM parking_ticket WHERE id=? AND status='PARKED'")) {
+                    ps.setInt(1, id);
+                    if (ps.executeUpdate() > 0) {
+                        addLog("UNDO ticket #" + id);
+                        loadFromDatabase(searchField.getText());
+                        JOptionPane.showMessageDialog(this, "Undid last parked entry.");
+                        return;
+                    }
+                }
+            }
+            throw new ParkingException("Nothing to undo!");
+        } catch (ParkingException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage());
+        } catch (SQLException ex) {
+            JOptionPane.showMessageDialog(this, "MySQL Error: " + ex.getMessage());
+        }
+    }
+
+    private void checkoutSelected() {
+        int row = ticketTable.getSelectedRow();
+        if (row < 0) {
+            JOptionPane.showMessageDialog(this, "Select a ticket row first.");
+            return;
+        }
+        try {
+            DefaultTableModel m = (DefaultTableModel) ticketTable.getModel();
+            int id = Integer.parseInt(m.getValueAt(row, 0).toString());
+            String plate = m.getValueAt(row, 1).toString();
+            String owner = m.getValueAt(row, 2).toString();
+            String type = m.getValueAt(row, 3).toString();
+            int fl = Integer.parseInt(m.getValueAt(row, 4).toString());
+            int sl = Integer.parseInt(m.getValueAt(row, 5).toString());
+            if ("EXITED".equalsIgnoreCase(m.getValueAt(row, 8).toString())) throw new ParkingException("Already checked out!");
+
+            int hours = Math.max(1, Integer.parseInt(hoursField.getText().trim()));
+            boolean isPass = passCheck.isSelected() || passHolders.contains(plate);
+            Vehicle v = createVehicle(plate, owner, type);
+            double fee = v.calculateFee(hours, isPass);
+            String receipt = v.generateReceipt(hours, fee);
+
+            try (Connection c = getConnection();
+                 PreparedStatement ps = c.prepareStatement("UPDATE parking_ticket SET hours=?, fee=?, status='EXITED' WHERE id=?")) {
+                ps.setInt(1, hours);
+                ps.setDouble(2, fee);
+                ps.setInt(3, id);
+                ps.executeUpdate();
+            }
+
+            addLog("EXITED " + plate + " | Rs." + String.format("%.2f", fee));
+
+            if (!waitingQueue.isEmpty()) {
+                String[] next = waitingQueue.poll().split("\\|");
+                insertTicket(next[0], next[1], next[2], fl, sl);
+                receipt += "\nWaitlist vehicle " + next[0] + " parked at F" + fl + "-S" + sl + "!";
+            }
+
+            loadFromDatabase(searchField.getText());
+            JTextArea area = new JTextArea(receipt);
+            area.setFont(new Font("Monospaced", Font.PLAIN, 13));
+            area.setEditable(false);
+            JOptionPane.showMessageDialog(this, new JScrollPane(area), "Parking Receipt", JOptionPane.PLAIN_MESSAGE);
+        } catch (NumberFormatException nfe) {
+            JOptionPane.showMessageDialog(this, "Enter valid numeric hours.");
+        } catch (ParkingException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage());
+        } catch (SQLException ex) {
+            JOptionPane.showMessageDialog(this, "MySQL Error: " + ex.getMessage());
+        }
+    }
+
+    private void deleteSelected() {
+        int row = ticketTable.getSelectedRow();
+        if (row < 0) {
+            JOptionPane.showMessageDialog(this, "Select a ticket row to delete.");
+            return;
+        }
+        int id = Integer.parseInt(ticketTable.getModel().getValueAt(row, 0).toString());
+        try (Connection c = getConnection(); PreparedStatement ps = c.prepareStatement("DELETE FROM parking_ticket WHERE id=?")) {
+            ps.setInt(1, id);
+            ps.executeUpdate();
+            addLog("DELETED Ticket #" + id);
+            loadFromDatabase(searchField.getText());
+        } catch (SQLException ex) {
+            JOptionPane.showMessageDialog(this, "MySQL Error: " + ex.getMessage());
+        }
+    }
+
+    private void addLog(String msg) {
+        String line = "[" + LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss")) + "] " + msg;
+        activityLog.addFirst(line);
+        if (activityLog.size() > 20) activityLog.removeLast();
+        SwingUtilities.invokeLater(() -> {
+            StringBuilder sb = new StringBuilder();
+            if (!waitingQueue.isEmpty()) {
+                sb.append("Waiting Queue: ").append(String.join(", ", waitingQueue)).append("\n---\n");
+            }
+            for (String item : activityLog) sb.append(item).append("\n");
+            logArea.setText(sb.toString());
+        });
+    }
+
+    private void startThreads() {
+        Thread monitor = new SlotMonitorThread();
+        monitor.setDaemon(true);
+        monitor.start();
+
+        Thread clock = new Thread(new ClockTask());
+        clock.setDaemon(true);
+        clock.start();
+    }
+
+    class SlotMonitorThread extends Thread {
+        @Override
+        public void run() {
+            while (true) {
+                int free = floorFree[0] + floorFree[1] + floorFree[2];
+                String txt = (free == 0) ? "FULL (0/15)" : free + "/15 Slots Free";
+                SwingUtilities.invokeLater(() -> monitorLabel.setText(txt));
+                try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+            }
+        }
+    }
+
+    class ClockTask implements Runnable {
+        @Override
+        public void run() {
+            DateTimeFormatter fmt = DateTimeFormatter.ofPattern("HH:mm:ss");
+            while (true) {
+                String t = LocalTime.now().format(fmt);
+                SwingUtilities.invokeLater(() -> clockLabel.setText(t));
+                try { Thread.sleep(1000); } catch (InterruptedException e) { break; }
+            }
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -555,31 +988,31 @@ public class SmartParkingUI extends javax.swing.JFrame {
     }// </editor-fold>//GEN-END:initComponents
 
     private void parkBtnActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_parkBtnActionPerformed
-        // TODO: add park logic
+        parkVehicle();
     }//GEN-LAST:event_parkBtnActionPerformed
 
     private void undoBtnActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_undoBtnActionPerformed
-        // TODO: add undo logic
+        undoLast();
     }//GEN-LAST:event_undoBtnActionPerformed
 
     private void searchBtnActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_searchBtnActionPerformed
-        // TODO: add search logic
+        loadFromDatabase(searchField.getText());
     }//GEN-LAST:event_searchBtnActionPerformed
 
     private void clearBtnActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_clearBtnActionPerformed
         searchField.setText("");
+        loadFromDatabase(null);
     }//GEN-LAST:event_clearBtnActionPerformed
 
     private void exitBtnActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_exitBtnActionPerformed
-        // TODO: add checkout logic
+        checkoutSelected();
     }//GEN-LAST:event_exitBtnActionPerformed
 
     private void delBtnActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_delBtnActionPerformed
-        // TODO: add delete logic
+        deleteSelected();
     }//GEN-LAST:event_delBtnActionPerformed
 
     private void passCheckActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_passCheckActionPerformed
-        // TODO add your handling code here:
     }//GEN-LAST:event_passCheckActionPerformed
 
     private void slotBtn11ActionPerformed(java.awt.event.ActionEvent evt) {
