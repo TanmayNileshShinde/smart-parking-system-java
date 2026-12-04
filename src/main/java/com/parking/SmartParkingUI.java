@@ -117,6 +117,8 @@ public class SmartParkingUI extends javax.swing.JFrame {
 
         carIcon = loadIcon("/images/car.png", 58, 36);
         bikeIcon = loadIcon("/images/bike.png", 44, 38);
+        logoLabel.setText("");
+        logoLabel.setIcon(loadIcon("/images/parking logo.png", 34, 34));
         mapGridButtons();
         setupPlateAutoFormat();
         initDatabase();
@@ -474,6 +476,7 @@ public class SmartParkingUI extends javax.swing.JFrame {
         titleLabel = new javax.swing.JLabel();
         monitorLabel = new javax.swing.JLabel();
         clockLabel = new javax.swing.JLabel();
+        logoLabel = new javax.swing.JLabel();
         tabs = new javax.swing.JTabbedPane();
         parkTab = new javax.swing.JPanel();
         jLabel1 = new javax.swing.JLabel();
@@ -522,7 +525,6 @@ public class SmartParkingUI extends javax.swing.JFrame {
 
         setDefaultCloseOperation(javax.swing.WindowConstants.EXIT_ON_CLOSE);
         setTitle("Smart Parking System");
-        setPreferredSize(new java.awt.Dimension(960, 600));
 
         topBar.setBackground(new java.awt.Color(30, 41, 59));
 
@@ -538,27 +540,37 @@ public class SmartParkingUI extends javax.swing.JFrame {
         clockLabel.setForeground(new java.awt.Color(226, 232, 240));
         clockLabel.setText("--:--:--");
 
+        logoLabel.setIcon(new javax.swing.ImageIcon(getClass().getResource("/images/parking logo.png"))); // NOI18N
+
         javax.swing.GroupLayout topBarLayout = new javax.swing.GroupLayout(topBar);
         topBar.setLayout(topBarLayout);
         topBarLayout.setHorizontalGroup(
             topBarLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(topBarLayout.createSequentialGroup()
-                .addGap(18, 18, 18)
+                .addContainerGap()
+                .addComponent(logoLabel)
+                .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
                 .addComponent(titleLabel)
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
                 .addComponent(monitorLabel)
                 .addGap(20, 20, 20)
                 .addComponent(clockLabel)
-                .addGap(18, 18, 18))
+                .addGap(16, 16, 16))
         );
         topBarLayout.setVerticalGroup(
             topBarLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(topBarLayout.createSequentialGroup()
-                .addGap(14, 14, 14)
-                .addGroup(topBarLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
-                    .addComponent(titleLabel)
-                    .addComponent(monitorLabel)
-                    .addComponent(clockLabel))
+                .addGroup(topBarLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
+                    .addGroup(topBarLayout.createSequentialGroup()
+                        .addGap(14, 14, 14)
+                        .addComponent(logoLabel))
+                    .addGroup(topBarLayout.createSequentialGroup()
+                        .addGap(19, 19, 19)
+                        .addGroup(topBarLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
+                            .addComponent(titleLabel)
+                            .addGroup(topBarLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
+                                .addComponent(monitorLabel)
+                                .addComponent(clockLabel)))))
                 .addGap(14, 14, 14))
         );
 
@@ -795,7 +807,7 @@ public class SmartParkingUI extends javax.swing.JFrame {
                         .addComponent(undoBtn)
                         .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.UNRELATED)
                         .addComponent(parkBtn)
-                        .addGap(0, 29, Short.MAX_VALUE)))
+                        .addGap(0, 16, Short.MAX_VALUE)))
                 .addGap(10, 10, 10))
         );
         parkTabLayout.setVerticalGroup(
@@ -816,7 +828,7 @@ public class SmartParkingUI extends javax.swing.JFrame {
                     .addComponent(undoBtn)
                     .addComponent(parkBtn))
                 .addGap(10, 10, 10)
-                .addComponent(gridContainer, javax.swing.GroupLayout.DEFAULT_SIZE, 452, Short.MAX_VALUE)
+                .addComponent(gridContainer, javax.swing.GroupLayout.DEFAULT_SIZE, 443, Short.MAX_VALUE)
                 .addContainerGap())
         );
 
@@ -926,7 +938,7 @@ public class SmartParkingUI extends javax.swing.JFrame {
                     .addComponent(searchBtn)
                     .addComponent(clearBtn))
                 .addPreferredGap(javax.swing.LayoutStyle.ComponentPlacement.RELATED)
-                .addComponent(jScrollPane1, javax.swing.GroupLayout.DEFAULT_SIZE, 419, Short.MAX_VALUE)
+                .addComponent(jScrollPane1, javax.swing.GroupLayout.DEFAULT_SIZE, 410, Short.MAX_VALUE)
                 .addGap(10, 10, 10)
                 .addGroup(ticketsTabLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.BASELINE)
                     .addComponent(jLabel7)
@@ -951,14 +963,14 @@ public class SmartParkingUI extends javax.swing.JFrame {
             logTabLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(logTabLayout.createSequentialGroup()
                 .addGap(10, 10, 10)
-                .addComponent(jScrollPane2, javax.swing.GroupLayout.DEFAULT_SIZE, 928, Short.MAX_VALUE)
+                .addComponent(jScrollPane2, javax.swing.GroupLayout.DEFAULT_SIZE, 915, Short.MAX_VALUE)
                 .addGap(10, 10, 10))
         );
         logTabLayout.setVerticalGroup(
             logTabLayout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(logTabLayout.createSequentialGroup()
                 .addGap(10, 10, 10)
-                .addComponent(jScrollPane2, javax.swing.GroupLayout.DEFAULT_SIZE, 481, Short.MAX_VALUE)
+                .addComponent(jScrollPane2, javax.swing.GroupLayout.DEFAULT_SIZE, 472, Short.MAX_VALUE)
                 .addGap(10, 10, 10))
         );
 
@@ -971,7 +983,7 @@ public class SmartParkingUI extends javax.swing.JFrame {
             .addComponent(topBar, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
             .addGroup(layout.createSequentialGroup()
                 .addContainerGap()
-                .addComponent(tabs, javax.swing.GroupLayout.DEFAULT_SIZE, 948, Short.MAX_VALUE)
+                .addComponent(tabs, javax.swing.GroupLayout.DEFAULT_SIZE, 935, Short.MAX_VALUE)
                 .addContainerGap())
         );
         layout.setVerticalGroup(
@@ -1093,6 +1105,7 @@ public class SmartParkingUI extends javax.swing.JFrame {
     private javax.swing.JScrollPane jScrollPane2;
     private javax.swing.JTextArea logArea;
     private javax.swing.JPanel logTab;
+    private javax.swing.JLabel logoLabel;
     private javax.swing.JLabel monitorLabel;
     private javax.swing.JTextField ownerField;
     private javax.swing.JButton parkBtn;
